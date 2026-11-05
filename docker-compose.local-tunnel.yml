@@ -1,0 +1,14 @@
+services:
+  clickhouse-native-tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: geonera-clickhouse-tunnel
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9000:9000"
+    command:
+      - access
+      - tcp
+      - --hostname
+      - clickhouse-tunnel.sanjari.my.id
+      - --url
+      - 0.0.0.0:9000

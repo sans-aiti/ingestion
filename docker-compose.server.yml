@@ -1,0 +1,136 @@
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.7.1.1315
+    container_name: geonera-clickhouse
+    hostname: clickhouse
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: geonera
+      CLICKHOUSE_USER: geonera_admin
+      CLICKHOUSE_PASSWORD_FILE: /run/secrets/clickhouse_password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - /home/ubuntu/geonera/ingestion/clickhouse_password:/run/secrets/clickhouse_password:ro
+      - clickhouse-data:/var/lib/clickhouse
+      - clickhouse-logs:/var/log/clickhouse-server
+    networks:
+      - geonera
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - clickhouse-client --user "$$CLICKHOUSE_USER" --password "$$(cat $$CLICKHOUSE_PASSWORD_FILE)" --query "SELECT 1"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  metabase-postgres:
+    image: postgres:17-alpine
+    container_name: geonera-metabase-postgres
+    hostname: metabase-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: metabase
+      POSTGRES_USER: metabase
+      POSTGRES_PASSWORD_FILE: /run/secrets/metabase_db_password
+    secrets:
+      - metabase_db_password
+    volumes:
+      - metabase-postgres-data:/var/lib/postgresql/data
+    networks:
+      - geonera
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U metabase -d metabase
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    cpus: "0.75"
+    mem_limit: 768m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  metabase:
+    image: metabase/metabase:v0.63.1.5
+    container_name: geonera-metabase
+    hostname: metabase
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -ec
+    command:
+      - |
+        export MB_ENCRYPTION_SECRET_KEY="$$(cat /run/secrets/metabase_encryption_key)"
+        exec /app/run_metabase.sh
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_DBNAME: metabase
+      MB_DB_PORT: "5432"
+      MB_DB_USER: metabase
+      MB_DB_PASS_FILE: /run/secrets/metabase_db_password
+      MB_DB_HOST: geonera-metabase-postgres
+      MB_APPLICATION_DB_MAX_CONNECTION_POOL_SIZE: "10"
+      MB_ANON_TRACKING_ENABLED: "false"
+      MB_CHECK_FOR_UPDATES: "false"
+      MB_AI_FEATURES_ENABLED: "false"
+      MB_METABOT_ENABLED: "false"
+      MB_EMBEDDED_METABOT_ENABLED: "false"
+      MB_LOAD_SAMPLE_CONTENT: "false"
+      MB_NO_SURVEYS: "true"
+      JAVA_TIMEZONE: Asia/Jakarta
+    secrets:
+      - metabase_db_password
+      - metabase_encryption_key
+    expose:
+      - "3000"
+    networks:
+      - geonera
+    depends_on:
+      metabase-postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl --fail --silent http://localhost:3000/api/health | grep -q 'ok'
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+    cpus: "1.5"
+    mem_limit: 2g
+    stop_grace_period: 2m
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+
+volumes:
+  clickhouse-data:
+    external: true
+    name: geonera-clickhouse-data
+  clickhouse-logs:
+    external: true
+    name: geonera-clickhouse-logs
+  metabase-postgres-data:
+    name: geonera-metabase-postgres-data
+
+secrets:
+  metabase_db_password:
+    file: ${METABASE_DB_PASSWORD_FILE:-/home/ubuntu/geonera/ingestion/metabase_db_password}
+  metabase_encryption_key:
+    file: ${METABASE_ENCRYPTION_KEY_FILE:-/home/ubuntu/geonera/ingestion/metabase_encryption_key}
+
+networks:
+  geonera:
+    external: true
+    name: geonera

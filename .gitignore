@@ -1,0 +1,4 @@
+.env.clickhouse
+data/
+password.txt
+clickhouse_password
